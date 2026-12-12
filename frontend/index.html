@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FridgeChef B — Culinary Kitchen &amp; Fridge Assistant</title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="toast-root" class="toast-root" aria-live="polite"></div>
+
+    <!-- Reusable modal dialogs -->
+    <dialog id="product-dialog" closedby="any" aria-labelledby="product-dialog-title">
+      <div class="dlg-head">
+        <h1 id="product-dialog-title">Add Product</h1>
+        <button type="button" class="btn btn-sm" data-close-dialog="product-dialog">Close</button>
+      </div>
+      <div class="dlg-body" id="product-dialog-body"></div>
+    </dialog>
+
+    <dialog id="recipe-create-dialog" closedby="any" aria-labelledby="recipe-create-title">
+      <div class="dlg-head">
+        <h1 id="recipe-create-title">Create Custom Recipe</h1>
+        <button type="button" class="btn btn-sm" data-close-dialog="recipe-create-dialog">Close</button>
+      </div>
+      <div class="dlg-body" id="recipe-create-body"></div>
+    </dialog>
+
+    <dialog id="recipe-detail-dialog" closedby="any" aria-labelledby="recipe-detail-title">
+      <div class="dlg-head">
+        <h1 id="recipe-detail-title">Recipe</h1>
+        <button type="button" class="btn btn-sm" autofocus data-close-dialog="recipe-detail-dialog">Close</button>
+      </div>
+      <div class="dlg-body" id="recipe-detail-body"></div>
+    </dialog>
+
+    <dialog id="share-dialog" closedby="any" aria-labelledby="share-dialog-title">
+      <div class="dlg-head">
+        <h1 id="share-dialog-title">Share Shopping List</h1>
+        <button type="button" class="btn btn-sm" autofocus data-close-dialog="share-dialog">Close</button>
+      </div>
+      <div class="dlg-body" id="share-dialog-body"></div>
+    </dialog>
+
+    <dialog id="move-fridge-dialog" closedby="any" aria-labelledby="move-fridge-title">
+      <div class="dlg-head">
+        <h1 id="move-fridge-title">Move Checked Items to Fridge</h1>
+        <button type="button" class="btn btn-sm" data-close-dialog="move-fridge-dialog">Close</button>
+      </div>
+      <div class="dlg-body" id="move-fridge-body"></div>
+    </dialog>
+
+    <script type="module" src="/js/app.js"></script>
+  </body>
+</html>
