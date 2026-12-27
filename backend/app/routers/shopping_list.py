@@ -1,20 +1,21 @@
 from datetime import datetime, timedelta, timezone
-from urllib.parse import quote
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, joinedload
 from ..database import get_db
-from ..models import IngredientCatalog, Product, Recipe, ShoppingListItem, User
+from ..models import IngredientCatalog, PlannedRecipe, Product, Recipe, ShoppingListItem, User
 from ..schemas import (
+    GenerateFromPlannedRequest,
     MoveCheckedToFridgeOut,
     MoveCheckedToFridgeRequest,
     ProductOut,
+    ShoppingCheckAllRequest,
     ShoppingItemCreate,
     ShoppingItemOut,
     ShoppingItemUpdate,
 )
 from ..security import get_current_user
-from ..utils import compute_freshness, normalize_ingredient_name
+from ..utils import compute_freshness, convert_to_base_unit, from_base_unit, normalize_ingredient_name
 from .notifications import sync_user_notifications
 from .products import _to_product_out
 
@@ -61,8 +62,6 @@ def share_shopping_list(
             "item_count": 0,
             "text": "",
             "markdown": "",
-            "telegram_url": None,
-            "viber_url": None,
             "message": "Your shopping list is empty.",
         }
 
@@ -74,14 +73,11 @@ def share_shopping_list(
         lines.append(f"{mark} {item.name} - {qty_str} {item.unit}")
         md_lines.append(f"- {mark} **{item.name}**: {qty_str} {item.unit}")
     text = "\n".join(lines)
-    encoded = quote(text)
     return {
         "empty": False,
         "item_count": len(items),
         "text": text,
         "markdown": "\n".join(md_lines),
-        "telegram_url": f"https://t.me/share/url?url={quote('https://fridgechef.app')}&text={encoded}",
-        "viber_url": f"viber://forward?text={encoded}",
         "message": "Shopping list ready to share.",
     }
 
@@ -146,12 +142,18 @@ def generate_from_recipe(
         fridge_hits = available.get(ing.normalized_name, [])
         needed_qty = ing.quantity
         if fridge_hits:
-            same_unit = [p for p in fridge_hits if p.unit.lower() == ing.unit.lower()]
-            if same_unit:
-                have_qty = sum(p.quantity for p in same_unit)
-                if have_qty >= ing.quantity:
+            req_qty, req_base = convert_to_base_unit(ing.quantity, ing.unit)
+            compatible_hits = [
+                p_qty
+                for p in fridge_hits
+                for p_qty, p_base in [convert_to_base_unit(p.quantity, p.unit)]
+                if p_base == req_base
+            ]
+            if compatible_hits:
+                have_qty = sum(compatible_hits)
+                if have_qty >= req_qty:
                     continue
-                needed_qty = round(ing.quantity - have_qty, 2)
+                needed_qty = round(from_base_unit(req_qty - have_qty, req_base, ing.unit), 2)
             else:
                 continue
 
@@ -187,6 +189,183 @@ def generate_from_recipe(
         "already_have_all": False,
         "added_items": added_or_updated,
         "message": f"Added {len(added_or_updated)} missing ingredient(s) to your shopping list.",
+    }
+
+
+@router.post("/from-planned")
+def generate_from_planned(
+    payload: GenerateFromPlannedRequest | None = Body(default=None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    requested_ids = [rid for rid in (payload.recipe_ids or []) if rid] if payload else []
+    if requested_ids:
+        recipes = (
+            db.scalars(
+                select(Recipe)
+                .options(joinedload(Recipe.ingredients))
+                .where(
+                    Recipe.id.in_(requested_ids),
+                    (Recipe.is_public.is_(True)) | (Recipe.author_id == current_user.id),
+                )
+            )
+            .unique()
+            .all()
+        )
+    else:
+        recipes = (
+            db.scalars(
+                select(Recipe)
+                .join(PlannedRecipe, PlannedRecipe.recipe_id == Recipe.id)
+                .options(joinedload(Recipe.ingredients))
+                .where(PlannedRecipe.user_id == current_user.id)
+                .order_by(PlannedRecipe.created_at.desc())
+            )
+            .unique()
+            .all()
+        )
+
+    if not recipes:
+        return {
+            "already_have_all": True,
+            "planned_count": 0,
+            "added_items": [],
+            "message": "No planned recipes to generate a shopping list from.",
+        }
+
+    # Aggregate required ingredients across all planned recipes using base metric units
+    totals: dict[tuple[str, str], dict] = {}
+    for recipe in recipes:
+        for ing in recipe.ingredients:
+            if ing.is_optional:
+                continue
+            req_qty, req_base = convert_to_base_unit(ing.quantity, ing.unit)
+            bucket_key = (ing.normalized_name, req_base)
+            unit_lower = ing.unit.strip().lower()
+            if bucket_key not in totals:
+                totals[bucket_key] = {
+                    "name": ing.name,
+                    "ingredient_id": ing.ingredient_id,
+                    "total_base_qty": req_qty,
+                    "units_seen": {unit_lower},
+                    "display_unit": ing.unit.strip(),
+                    "recipe_ids": {recipe.id},
+                    "fallback_category": recipe.category,
+                }
+            else:
+                entry = totals[bucket_key]
+                entry["total_base_qty"] += req_qty
+                entry["units_seen"].add(unit_lower)
+                entry["recipe_ids"].add(recipe.id)
+                if not entry["ingredient_id"] and ing.ingredient_id:
+                    entry["ingredient_id"] = ing.ingredient_id
+                if len(entry["units_seen"]) > 1:
+                    entry["display_unit"] = req_base
+
+    # Aggregate available non-expired fridge stock by (normalized_name, base_unit)
+    fridge_items = db.scalars(select(Product).where(Product.user_id == current_user.id)).all()
+    fridge_totals: dict[tuple[str, str], float] = {}
+    fridge_norms: set[str] = set()
+    for p in fridge_items:
+        _, freshness = compute_freshness(p.expiration_date)
+        if freshness != "expired":
+            p_qty, p_base = convert_to_base_unit(p.quantity, p.unit)
+            fridge_totals[(p.normalized_name, p_base)] = fridge_totals.get((p.normalized_name, p_base), 0.0) + p_qty
+            fridge_norms.add(p.normalized_name)
+
+    catalog_rows = db.scalars(select(IngredientCatalog)).all()
+    catalog_by_id = {r.id: r for r in catalog_rows}
+    catalog_by_norm = {r.normalized_name: r for r in catalog_rows}
+
+    existing_items = db.scalars(
+        select(ShoppingListItem).where(
+            ShoppingListItem.user_id == current_user.id,
+            ShoppingListItem.is_checked.is_(False),
+        )
+    ).all()
+    existing_by_bucket: dict[tuple[str, str], ShoppingListItem] = {}
+    for ex_item in existing_items:
+        _, ex_base = convert_to_base_unit(ex_item.quantity, ex_item.unit)
+        existing_by_bucket[(ex_item.normalized_name, ex_base)] = ex_item
+
+    added_or_updated: list[ShoppingItemOut] = []
+    for (norm_name, req_base), info in totals.items():
+        if (norm_name, req_base) in fridge_totals:
+            have_base = fridge_totals[(norm_name, req_base)]
+            if have_base >= info["total_base_qty"] - 1e-6:
+                continue
+            deficit_base = info["total_base_qty"] - have_base
+        elif norm_name in fridge_norms:
+            # Present in fridge with incompatible unit (e.g. pcs vs g)
+            continue
+        else:
+            deficit_base = info["total_base_qty"]
+
+        display_unit = info["display_unit"]
+        needed_qty = round(from_base_unit(deficit_base, req_base, display_unit), 2)
+        if needed_qty <= 0:
+            continue
+
+        cat_entry = (
+            catalog_by_id.get(info["ingredient_id"]) if info["ingredient_id"] else None
+        ) or catalog_by_norm.get(norm_name)
+        item_category = cat_entry.product_category if cat_entry else info["fallback_category"]
+        linked_recipe_id = next(iter(info["recipe_ids"])) if len(info["recipe_ids"]) == 1 else None
+
+        bucket_key = (norm_name, req_base)
+        if bucket_key in existing_by_bucket:
+            ex = existing_by_bucket[bucket_key]
+            ex_base_qty, _ = convert_to_base_unit(ex.quantity, ex.unit)
+            combined_base = ex_base_qty + deficit_base
+            ex.quantity = round(from_base_unit(combined_base, req_base, ex.unit), 2)
+            added_or_updated.append(ShoppingItemOut.model_validate(ex))
+        else:
+            new_item = ShoppingListItem(
+                user_id=current_user.id,
+                recipe_id=linked_recipe_id,
+                ingredient_id=info["ingredient_id"] or (cat_entry.id if cat_entry else None),
+                name=info["name"],
+                normalized_name=norm_name,
+                quantity=needed_qty,
+                unit=display_unit,
+                category=item_category,
+            )
+            db.add(new_item)
+            db.flush()
+            existing_by_bucket[bucket_key] = new_item
+            added_or_updated.append(ShoppingItemOut.model_validate(new_item))
+
+    db.commit()
+    if not added_or_updated:
+        return {
+            "already_have_all": True,
+            "planned_count": len(recipes),
+            "added_items": [],
+            "message": f"All ingredients for your {len(recipes)} planned recipe(s) are already in your fridge!",
+        }
+    return {
+        "already_have_all": False,
+        "planned_count": len(recipes),
+        "added_items": added_or_updated,
+        "message": f"Added/updated {len(added_or_updated)} summed ingredient(s) for {len(recipes)} planned recipe(s).",
+    }
+
+
+@router.patch("/check-all")
+def check_all_shopping_items(
+    payload: ShoppingCheckAllRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    res = db.execute(
+        update(ShoppingListItem)
+        .where(ShoppingListItem.user_id == current_user.id)
+        .values(is_checked=payload.is_checked)
+    )
+    db.commit()
+    return {
+        "updated_count": res.rowcount or 0,
+        "is_checked": payload.is_checked,
     }
 
 

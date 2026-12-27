@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, joinedload
 from ..database import get_db
@@ -6,6 +6,7 @@ from ..models import (
     Cuisine,
     FavoriteRecipe,
     IngredientCatalog,
+    PlannedRecipe,
     Product,
     Profile,
     Recipe,
@@ -16,6 +17,10 @@ from ..models import (
     User,
 )
 from ..schemas import (
+    CookDeductedItemOut,
+    CookRecipeOut,
+    CookRecipeRequest,
+    ExpiredProductMatchOut,
     RecipeCreate,
     RecipeDetailOut,
     RecipeIngredientOut,
@@ -26,7 +31,8 @@ from ..schemas import (
     ReviewOut,
 )
 from ..security import get_current_user, get_optional_user
-from ..utils import compute_freshness, normalize_ingredient_name
+from ..utils import compute_freshness, convert_to_base_unit, from_base_unit, normalize_ingredient_name
+from .notifications import sync_user_notifications
 
 router = APIRouter(prefix="/api/recipes", tags=["recipes"])
 
@@ -37,7 +43,13 @@ def _favorite_ids(db: Session, user: User | None) -> set[str]:
     return set(db.scalars(select(FavoriteRecipe.recipe_id).where(FavoriteRecipe.user_id == user.id)).all())
 
 
-def _to_summary(recipe: Recipe, fav_ids: set[str]) -> RecipeSummaryOut:
+def _planned_ids(db: Session, user: User | None) -> set[str]:
+    if not user:
+        return set()
+    return set(db.scalars(select(PlannedRecipe.recipe_id).where(PlannedRecipe.user_id == user.id)).all())
+
+
+def _to_summary(recipe: Recipe, fav_ids: set[str], planned_ids: set[str] | None = None) -> RecipeSummaryOut:
     return RecipeSummaryOut(
         id=recipe.id,
         author_id=recipe.author_id,
@@ -58,6 +70,7 @@ def _to_summary(recipe: Recipe, fav_ids: set[str]) -> RecipeSummaryOut:
         average_rating=recipe.average_rating,
         ratings_count=recipe.ratings_count,
         is_favorite=recipe.id in fav_ids,
+        is_planned=recipe.id in (planned_ids or set()),
     )
 
 
@@ -105,6 +118,7 @@ def recommend_recipes(
         for row in db.scalars(select(IngredientCatalog)).all()
     }
     fav_ids = _favorite_ids(db, current_user)
+    planned_ids = _planned_ids(db, current_user)
     results: list[RecipeRecommendationOut] = []
 
     for recipe in recipes:
@@ -132,10 +146,16 @@ def recommend_recipes(
             fridge_hits = available_map.get(ing.normalized_name, [])
             is_matched = False
             if fridge_hits:
-                same_unit_hits = [p for p in fridge_hits if p.unit.lower() == ing.unit.lower()]
-                if same_unit_hits:
-                    total_qty = sum(p.quantity for p in same_unit_hits)
-                    is_matched = total_qty >= ing.quantity
+                req_qty, req_base = convert_to_base_unit(ing.quantity, ing.unit)
+                compatible_hits = [
+                    p_qty
+                    for p in fridge_hits
+                    for p_qty, p_base in [convert_to_base_unit(p.quantity, p.unit)]
+                    if p_base == req_base
+                ]
+                if compatible_hits:
+                    total_qty = sum(compatible_hits)
+                    is_matched = total_qty >= req_qty
                 else:
                     is_matched = True
             if is_matched:
@@ -157,7 +177,7 @@ def recommend_recipes(
         if match_pct == 0 and not focus_norm:
             continue
 
-        summary = _to_summary(recipe, fav_ids)
+        summary = _to_summary(recipe, fav_ids, planned_ids)
         results.append(
             RecipeRecommendationOut(
                 **summary.model_dump(),
@@ -171,8 +191,7 @@ def recommend_recipes(
         )
 
     results.sort(
-        key=lambda r: (r.match_percent, len(r.expiring_matches), r.average_rating),
-        reverse=True,
+        key=lambda r: (-r.match_percent, -len(r.expiring_matches), -r.average_rating, r.title.lower())
     )
     return results
 
@@ -183,7 +202,8 @@ def my_recipes(current_user: User = Depends(get_current_user), db: Session = Dep
         select(Recipe).where(Recipe.author_id == current_user.id).order_by(Recipe.created_at.desc())
     ).all()
     fav_ids = _favorite_ids(db, current_user)
-    return [_to_summary(r, fav_ids) for r in recipes]
+    planned_ids = _planned_ids(db, current_user)
+    return [_to_summary(r, fav_ids, planned_ids) for r in recipes]
 
 
 @router.get("", response_model=list[RecipeSummaryOut])
@@ -241,7 +261,8 @@ def list_recipes(
         recipes.sort(key=lambda r: (r.average_rating, r.ratings_count), reverse=True)
 
     fav_ids = _favorite_ids(db, current_user)
-    return [_to_summary(r, fav_ids) for r in recipes]
+    planned_ids = _planned_ids(db, current_user)
+    return [_to_summary(r, fav_ids, planned_ids) for r in recipes]
 
 
 @router.get("/{recipe_id}", response_model=RecipeDetailOut)
@@ -263,15 +284,32 @@ def get_recipe_detail(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe not found")
 
     fridge_qty: dict[str, float] = {}
+    expired_by_norm: dict[str, list[ExpiredProductMatchOut]] = {}
     if current_user:
-        prods = db.scalars(select(Product).where(Product.user_id == current_user.id)).all()
+        prods = db.scalars(
+            select(Product)
+            .where(Product.user_id == current_user.id)
+            .order_by(Product.expiration_date.asc(), Product.name.asc())
+        ).all()
         for p in prods:
-            _, status_str = compute_freshness(p.expiration_date)
+            days, status_str = compute_freshness(p.expiration_date)
             if status_str != "expired":
                 fridge_qty[p.normalized_name] = fridge_qty.get(p.normalized_name, 0.0) + p.quantity
+            else:
+                expired_by_norm.setdefault(p.normalized_name, []).append(
+                    ExpiredProductMatchOut(
+                        id=p.id,
+                        name=p.name,
+                        quantity=p.quantity,
+                        unit=p.unit,
+                        expiration_date=p.expiration_date,
+                        days_expired=abs(days),
+                    )
+                )
 
     fav_ids = _favorite_ids(db, current_user)
-    summary = _to_summary(recipe, fav_ids)
+    planned_ids = _planned_ids(db, current_user)
+    summary = _to_summary(recipe, fav_ids, planned_ids)
     ings_out = [
         RecipeIngredientOut(
             id=ing.id,
@@ -282,6 +320,8 @@ def get_recipe_detail(
             is_optional=ing.is_optional,
             in_fridge=ing.normalized_name in fridge_qty,
             available_quantity=fridge_qty.get(ing.normalized_name),
+            expired_in_fridge=bool(expired_by_norm.get(ing.normalized_name)),
+            expired_products=expired_by_norm.get(ing.normalized_name, []),
         )
         for ing in recipe.ingredients
     ]
@@ -382,6 +422,145 @@ def create_recipe(
     db.add(recipe)
     db.commit()
     return get_recipe_detail(recipe.id, current_user, db)
+
+
+@router.post("/{recipe_id}/cook", response_model=CookRecipeOut)
+def cook_recipe(
+    recipe_id: str,
+    payload: CookRecipeRequest | None = Body(default=None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    recipe = db.scalar(
+        select(Recipe)
+        .options(joinedload(Recipe.ingredients))
+        .where(Recipe.id == recipe_id)
+    )
+    if not recipe or (not recipe.is_public and recipe.author_id != current_user.id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe not found")
+
+    allowed_expired_ids = set(payload.use_expired_product_ids if payload else [])
+    user_products = db.scalars(
+        select(Product)
+        .where(Product.user_id == current_user.id)
+        .order_by(Product.expiration_date.asc(), Product.name.asc())
+    ).all()
+
+    fresh_by_norm: dict[str, list[Product]] = {}
+    expired_by_norm: dict[str, list[Product]] = {}
+    for prod in user_products:
+        _, freshness = compute_freshness(prod.expiration_date)
+        if freshness == "expired":
+            expired_by_norm.setdefault(prod.normalized_name, []).append(prod)
+        else:
+            fresh_by_norm.setdefault(prod.normalized_name, []).append(prod)
+
+    deducted_items: list[CookDeductedItemOut] = []
+    skipped_expired: list[str] = []
+    skipped_expired_seen: set[str] = set()
+    missing_or_insufficient: list[str] = []
+    consumed_ids: set[str] = set()
+
+    for ing in recipe.ingredients:
+        req_qty, req_base = convert_to_base_unit(ing.quantity, ing.unit)
+        expired_hits = expired_by_norm.get(ing.normalized_name, [])
+        confirmed_expired = [p for p in expired_hits if p.id in allowed_expired_ids and p.id not in consumed_ids]
+        unconfirmed_expired = [p for p in expired_hits if p.id not in allowed_expired_ids]
+        for p in unconfirmed_expired:
+            if p.id not in skipped_expired_seen:
+                skipped_expired.append(p.name)
+                skipped_expired_seen.add(p.id)
+
+        fresh_hits = [p for p in fresh_by_norm.get(ing.normalized_name, []) if p.id not in consumed_ids]
+        # Consume explicitly confirmed expired products first, then FIFO non-expired products
+        candidates = confirmed_expired + fresh_hits
+
+        remaining_base = req_qty
+        for prod in candidates:
+            if remaining_base <= 1e-6:
+                break
+            p_base_qty, p_base_unit = convert_to_base_unit(prod.quantity, prod.unit)
+            if p_base_unit != req_base:
+                continue
+
+            was_expired = prod.id in allowed_expired_ids and compute_freshness(prod.expiration_date)[1] == "expired"
+            if p_base_qty <= remaining_base + 1e-6:
+                deducted_qty = round(prod.quantity, 3)
+                remaining_base = max(0.0, remaining_base - p_base_qty)
+                consumed_ids.add(prod.id)
+                db.delete(prod)
+                deducted_items.append(
+                    CookDeductedItemOut(
+                        product_name=prod.name,
+                        deducted_quantity=deducted_qty,
+                        unit=prod.unit,
+                        remaining_quantity=0.0,
+                        deleted=True,
+                        was_expired=was_expired,
+                    )
+                )
+            else:
+                new_base_qty = p_base_qty - remaining_base
+                deducted_qty = round(from_base_unit(remaining_base, req_base, prod.unit), 3)
+                new_unit_qty = round(from_base_unit(new_base_qty, p_base_unit, prod.unit), 3)
+                remaining_base = 0.0
+                if new_unit_qty <= 0:
+                    consumed_ids.add(prod.id)
+                    db.delete(prod)
+                    deducted_items.append(
+                        CookDeductedItemOut(
+                            product_name=prod.name,
+                            deducted_quantity=round(prod.quantity, 3),
+                            unit=prod.unit,
+                            remaining_quantity=0.0,
+                            deleted=True,
+                            was_expired=was_expired,
+                        )
+                    )
+                else:
+                    prod.quantity = new_unit_qty
+                    deducted_items.append(
+                        CookDeductedItemOut(
+                            product_name=prod.name,
+                            deducted_quantity=deducted_qty,
+                            unit=prod.unit,
+                            remaining_quantity=new_unit_qty,
+                            deleted=False,
+                            was_expired=was_expired,
+                        )
+                    )
+
+        if not ing.is_optional and remaining_base > 1e-6:
+            missing_or_insufficient.append(ing.name)
+
+    planned = db.get(PlannedRecipe, (current_user.id, recipe_id))
+    removed_from_planned = False
+    if planned:
+        db.delete(planned)
+        removed_from_planned = True
+
+    db.commit()
+    sync_user_notifications(db, current_user.id)
+
+    parts = [f"Cooked '{recipe.title}'."]
+    if deducted_items:
+        parts.append(f"Deducted {len(deducted_items)} fridge item(s).")
+    if removed_from_planned:
+        parts.append("Removed from planned recipes.")
+    if skipped_expired:
+        parts.append(f"Skipped expired: {', '.join(skipped_expired)}.")
+    if missing_or_insufficient:
+        parts.append(f"Not enough in fridge: {', '.join(missing_or_insufficient)}.")
+
+    return CookRecipeOut(
+        recipe_id=recipe.id,
+        recipe_title=recipe.title,
+        removed_from_planned=removed_from_planned,
+        deducted_items=deducted_items,
+        skipped_expired=skipped_expired,
+        missing_or_insufficient=missing_or_insufficient,
+        message=" ".join(parts),
+    )
 
 
 @router.patch("/{recipe_id}", response_model=RecipeDetailOut)

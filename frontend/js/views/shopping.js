@@ -1,6 +1,6 @@
-import { api } from '../api.js';
-import { mountIngredientCombobox } from '../components/ingredientCombobox.js';
-import { escapeHtml, showToast } from '../utils.js';
+import { api } from '../api.js?v=4';
+import { mountIngredientCombobox } from '../components/ingredientCombobox.js?v=4';
+import { escapeHtml, showToast } from '../utils.js?v=4';
 
 const UNITS = ['pcs', 'g', 'kg', 'ml', 'l', 'tbsp', 'tsp', 'slices', 'cloves', 'cup', 'pinch'];
 const DEFAULT_CATEGORIES = ['Dairy', 'Vegetables', 'Fruits', 'Meat', 'Fish', 'Grains', 'Pantry', 'Other'];
@@ -157,16 +157,6 @@ export function renderShoppingView(container, state, { onRefresh }) {
                 ? `<button type="button" class="btn" id="sh-native">Share via Device</button>`
                 : ''
             }
-            ${
-              data.telegram_url
-                ? `<a class="btn" href="${escapeHtml(data.telegram_url)}" target="_blank" rel="noreferrer">Telegram</a>`
-                : ''
-            }
-            ${
-              data.viber_url
-                ? `<a class="btn" href="${escapeHtml(data.viber_url)}">Viber</a>`
-                : ''
-            }
           </div>
         </div>
       `;
@@ -192,6 +182,7 @@ export function renderShoppingView(container, state, { onRefresh }) {
   const draw = () => {
     const checkedCount = state.shopping.filter((i) => i.is_checked).length;
     const hasChecked = checkedCount > 0;
+    const allChecked = state.shopping.length > 0 && checkedCount === state.shopping.length;
     const catalogIngs = state.catalog?.ingredients || [];
     addCombo?.destroy();
 
@@ -202,6 +193,9 @@ export function renderShoppingView(container, state, { onRefresh }) {
           <p style="margin:0;color:var(--muted);font-size:0.9rem">Missing ingredients from recipes and custom grocery items.</p>
         </div>
         <div style="display:flex;gap:0.5rem;flex-wrap:wrap">
+          <button type="button" class="btn" id="btn-select-all" ${state.shopping.length === 0 ? 'disabled' : ''}>
+            ${allChecked ? 'Unselect All' : 'Select All'}
+          </button>
           <button type="button" class="btn btn-success" id="btn-move-fridge" ${hasChecked ? '' : 'disabled'}>
             Move to Fridge${hasChecked ? ` (${checkedCount})` : ''}
           </button>
@@ -274,6 +268,11 @@ export function renderShoppingView(container, state, { onRefresh }) {
       },
     });
 
+    container.querySelector('#btn-select-all').addEventListener('click', async () => {
+      await api.setAllShoppingChecked(!allChecked);
+      showToast(!allChecked ? 'Selected all shopping items.' : 'Unselected all shopping items.');
+      await onRefresh();
+    });
     container.querySelector('#btn-move-fridge').addEventListener('click', openMoveToFridgeModal);
     container.querySelector('#btn-share-list').addEventListener('click', openShareModal);
     container.querySelector('#btn-clear-chk').addEventListener('click', async () => {

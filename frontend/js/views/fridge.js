@@ -1,6 +1,6 @@
-import { api } from '../api.js';
-import { mountIngredientCombobox } from '../components/ingredientCombobox.js';
-import { escapeHtml, showToast } from '../utils.js';
+import { api } from '../api.js?v=4';
+import { mountIngredientCombobox } from '../components/ingredientCombobox.js?v=4';
+import { escapeHtml, showToast } from '../utils.js?v=4';
 
 const DEFAULT_CATEGORIES = ['Dairy', 'Vegetables', 'Fruits', 'Meat', 'Fish', 'Grains', 'Pantry', 'Other'];
 const UNITS = ['pcs', 'g', 'kg', 'ml', 'l', 'tbsp', 'tsp', 'slices', 'cloves', 'cup', 'pinch'];
@@ -174,7 +174,12 @@ export function renderFridgeView(container, state, { onRefresh, onCookWithProduc
 
     slot.innerHTML =
       items.length === 0
-        ? `<div class="card" style="text-align:center;padding:2rem;color:var(--muted)">No products found. Click "+ Add Product" to stock your fridge!</div>`
+        ? state.products.length === 0
+          ? `<div class="card" style="text-align:center;padding:2rem;color:var(--muted)">Your virtual fridge is empty. Click "+ Add Product" to stock your fridge!</div>`
+          : `<div class="card" style="text-align:center;padding:2rem;color:var(--muted)">
+               <p style="margin:0 0 0.85rem">No products match your current filters.</p>
+               <button type="button" class="btn btn-sm" id="f-reset-filters">Reset Filters</button>
+             </div>`
         : `<div class="grid">
             ${items
               .map((p) => {
@@ -204,6 +209,16 @@ export function renderFridgeView(container, state, { onRefresh, onCookWithProduc
               })
               .join('')}
           </div>`;
+
+    const resetBtn = slot.querySelector('#f-reset-filters');
+    if (resetBtn) {
+      resetBtn.addEventListener('click', () => {
+        search = '';
+        categoryFilter = '';
+        freshnessFilter = '';
+        draw();
+      });
+    }
 
     slot.querySelectorAll('[data-cook]').forEach((btn) => {
       btn.addEventListener('click', () => onCookWithProduct(btn.getAttribute('data-cook')));
@@ -239,7 +254,10 @@ export function renderFridgeView(container, state, { onRefresh, onCookWithProduc
           <h2 style="margin:0">Virtual Refrigerator</h2>
           <p style="margin:0;color:var(--muted);font-size:0.9rem">Sorted ascending by expiration date with freshness badges.</p>
         </div>
-        <button type="button" class="btn btn-primary" id="btn-add-prod">+ Add Product</button>
+        <div style="display:flex;gap:0.5rem;flex-wrap:wrap">
+          <button type="button" class="btn btn-danger" id="btn-del-expired" ${expired === 0 ? 'disabled' : ''}>Delete Expired (${expired})</button>
+          <button type="button" class="btn btn-primary" id="btn-add-prod">+ Add Product</button>
+        </div>
       </div>
 
       <div class="kpis">
@@ -266,6 +284,17 @@ export function renderFridgeView(container, state, { onRefresh, onCookWithProduc
       <div id="f-list-slot"></div>
     `;
 
+    container.querySelector('#btn-del-expired').addEventListener('click', async () => {
+      if (expired === 0) return;
+      if (!window.confirm(`Delete all ${expired} expired product(s) from your Virtual Fridge?`)) return;
+      try {
+        const res = await api.deleteExpiredProducts();
+        showToast(res.message);
+        await onRefresh();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
     container.querySelector('#btn-add-prod').addEventListener('click', () => openProductModal(null));
     searchCombo = mountIngredientCombobox(container.querySelector('#f-search-host'), {
       id: 'f-search',

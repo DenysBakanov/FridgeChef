@@ -50,6 +50,7 @@ class User(Base):
     products: Mapped[list["Product"]] = relationship(back_populates="user", cascade="all, delete-orphan")
     recipes: Mapped[list["Recipe"]] = relationship(back_populates="author")
     favorites: Mapped[list["FavoriteRecipe"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+    planned_recipes: Mapped[list["PlannedRecipe"]] = relationship(back_populates="user", cascade="all, delete-orphan")
     reviews: Mapped[list["RecipeReview"]] = relationship(back_populates="user", cascade="all, delete-orphan")
     shopping_list_items: Mapped[list["ShoppingListItem"]] = relationship(back_populates="user", cascade="all, delete-orphan")
     notifications: Mapped[list["Notification"]] = relationship(back_populates="user", cascade="all, delete-orphan")
@@ -162,6 +163,7 @@ class Recipe(Base):
         cascade="all, delete-orphan",
     )
     favorites: Mapped[list["FavoriteRecipe"]] = relationship(back_populates="recipe", cascade="all, delete-orphan")
+    planned_by: Mapped[list["PlannedRecipe"]] = relationship(back_populates="recipe", cascade="all, delete-orphan")
     reviews: Mapped[list["RecipeReview"]] = relationship(back_populates="recipe", cascade="all, delete-orphan")
     shopping_list_items: Mapped[list["ShoppingListItem"]] = relationship(back_populates="recipe")
 
@@ -209,6 +211,20 @@ class FavoriteRecipe(Base):
 
     user: Mapped["User"] = relationship(back_populates="favorites")
     recipe: Mapped["Recipe"] = relationship(back_populates="favorites")
+
+
+class PlannedRecipe(Base):
+    __tablename__ = "planned_recipes"
+    __table_args__ = (
+        Index("idx_planned_recipes_user", "user_id", "created_at"),
+    )
+
+    user_id: Mapped[str] = mapped_column(UuidType, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    recipe_id: Mapped[str] = mapped_column(UuidType, ForeignKey("recipes.id", ondelete="CASCADE"), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    user: Mapped["User"] = relationship(back_populates="planned_recipes")
+    recipe: Mapped["Recipe"] = relationship(back_populates="planned_by")
 
 
 class RecipeReview(Base):

@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from ..database import get_db
-from ..models import FavoriteRecipe, Recipe, User
+from ..models import FavoriteRecipe, PlannedRecipe, Recipe, User
 from ..schemas import RecipeSummaryOut
 from ..security import get_current_user
 
@@ -11,6 +11,9 @@ router = APIRouter(prefix="/api/favorites", tags=["favorites"])
 
 @router.get("", response_model=list[RecipeSummaryOut])
 def list_favorites(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    planned_ids = set(
+        db.scalars(select(PlannedRecipe.recipe_id).where(PlannedRecipe.user_id == current_user.id)).all()
+    )
     recipes = db.scalars(
         select(Recipe)
         .join(FavoriteRecipe, FavoriteRecipe.recipe_id == Recipe.id)
@@ -38,6 +41,7 @@ def list_favorites(current_user: User = Depends(get_current_user), db: Session =
             average_rating=r.average_rating,
             ratings_count=r.ratings_count,
             is_favorite=True,
+            is_planned=r.id in planned_ids,
         )
         for r in recipes
     ]

@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --bg: #faf7f2;
   --surface: #ffffff;
   --surface-2: #f2ece3;
@@ -16,6 +17,26 @@
   --crimson-soft: #fee2e2;
   --radius: 14px;
   --shadow: 0 8px 24px rgba(34, 38, 41, 0.07);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #15181b;
+  --surface: #1e2227;
+  --surface-2: #282d34;
+  --border: #363d47;
+  --text: #f3f0ea;
+  --muted: #a6aeb8;
+  --accent: #e06b42;
+  --accent-hover: #c4552d;
+  --accent-soft: rgba(224, 107, 66, 0.2);
+  --olive: #56a271;
+  --olive-soft: rgba(86, 162, 113, 0.2);
+  --amber: #f59e0b;
+  --amber-soft: rgba(245, 158, 11, 0.2);
+  --crimson: #f87171;
+  --crimson-soft: rgba(248, 113, 113, 0.2);
+  --shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
 }
 
 * {
@@ -303,7 +324,7 @@ dialog::backdrop {
   padding: 0.55rem 0.75rem;
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: #fff;
+  background: var(--surface);
   color: var(--text);
 }
 
@@ -390,6 +411,16 @@ dialog::backdrop {
   justify-content: space-between;
   align-items: center;
   gap: 0.75rem;
+}
+
+[data-theme="dark"] .banner {
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+}
+
+[data-theme="dark"] .toast-msg {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
 }
 
 .auth-shell {

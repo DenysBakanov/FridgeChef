@@ -1,4 +1,4 @@
-git init-- FridgeChef Project B - PostgreSQL 19 Normalized Schema
+-- FridgeChef Project B - PostgreSQL 19 Normalized Schema
 -- Run via setup_db.ps1 or: psql -U postgres -d fridge_chef_b -f sql/schema.sql
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
@@ -142,6 +142,15 @@ CREATE TABLE IF NOT EXISTS favorite_recipes (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (user_id, recipe_id)
 );
+
+CREATE TABLE IF NOT EXISTS planned_recipes (
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  recipe_id UUID NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, recipe_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_planned_recipes_user ON planned_recipes (user_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS recipe_reviews (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

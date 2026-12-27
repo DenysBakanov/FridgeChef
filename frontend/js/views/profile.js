@@ -1,6 +1,6 @@
-import { api } from '../api.js';
-import { mountIngredientCombobox } from '../components/ingredientCombobox.js';
-import { escapeHtml, renderAvatarHtml, showToast } from '../utils.js';
+import { api } from '../api.js?v=4';
+import { mountIngredientCombobox } from '../components/ingredientCombobox.js?v=4';
+import { escapeHtml, renderAvatarHtml, showToast } from '../utils.js?v=4';
 
 const DIETARY_OPTIONS = ['vegetarian', 'vegan', 'gluten-free', 'dairy-free', 'high-protein'];
 const QUICK_ALLERGIES_SEED = ['peanut', 'milk', 'egg', 'fish', 'salmon', 'tuna', 'mozzarella'];

@@ -1,17 +1,18 @@
-import { api, setToken } from '../api.js';
-import { escapeHtml } from '../utils.js';
+import { api, setToken } from '../api.js?v=4';
+import { escapeHtml, getTheme, toggleTheme } from '../utils.js?v=4';
 
 export function renderAuthView(container, onSuccess) {
   let mode = 'login';
 
   const draw = () => {
+    const isDark = getTheme() === 'dark';
     container.innerHTML = `
       <div class="auth-shell">
         <div class="card auth-box">
-          <h1 style="margin:0 0 0.25rem;color:var(--accent)">FridgeChef</h1>
-          <p style="margin:0 0 1rem;color:var(--muted);font-size:0.92rem">
-            HTML5 / CSS3 / JS web client backed by Python FastAPI &amp; PostgreSQL 19.
-          </p>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.85rem">
+            <h1 style="margin:0;color:var(--accent)">FridgeChef</h1>
+            <button type="button" class="btn btn-sm" id="auth-theme-btn" aria-label="Toggle color theme">${isDark ? '☀ Light' : '🌙 Dark'}</button>
+          </div>
           <div class="tabs">
             <button type="button" class="tab-btn ${mode === 'login' ? 'active' : ''}" id="tab-login">Log In</button>
             <button type="button" class="tab-btn ${mode === 'register' ? 'active' : ''}" id="tab-register">Sign Up</button>
@@ -44,6 +45,11 @@ export function renderAuthView(container, onSuccess) {
         </div>
       </div>
     `;
+
+    container.querySelector('#auth-theme-btn').addEventListener('click', () => {
+      toggleTheme();
+      draw();
+    });
 
     container.querySelector('#tab-login').addEventListener('click', () => {
       mode = 'login';

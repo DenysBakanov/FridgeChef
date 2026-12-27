@@ -1,13 +1,19 @@
-import { api } from '../api.js';
-import { mountIngredientCombobox } from '../components/ingredientCombobox.js';
-import { escapeHtml, showToast } from '../utils.js';
+import { api } from '../api.js?v=4';
+import { mountIngredientCombobox } from '../components/ingredientCombobox.js?v=4';
+import { escapeHtml, showToast } from '../utils.js?v=4';
+import { collectUniqueExpiredProducts, openCookConfirmModal } from './recipeDetail.js?v=4';
 
 const UNITS = ['pcs', 'g', 'kg', 'ml', 'l', 'tbsp', 'tsp', 'slices', 'cloves', 'cup', 'pinch'];
 
-export function renderRecipesView(container, state, { onOpenRecipe, onClearFocus }) {
-  let tab = 'fridge';
+export function renderRecipesView(container, state, { onOpenRecipe, onClearFocus, onWorkspaceChanged }) {
+  let tab = state.recipesTab || 'fridge';
   let recipes = [];
   let loading = true;
+
+  const setTab = (nextTab) => {
+    tab = nextTab;
+    state.recipesTab = nextTab;
+  };
 
   let search = '';
   let cuisine = '';
@@ -284,7 +290,7 @@ export function renderRecipesView(container, state, { onOpenRecipe, onClearFocus
           showToast('Custom recipe created!');
           destroyRowCombos();
           dlg.close();
-          tab = 'mine';
+          setTab('mine');
           draw();
           await load();
         } catch (err) {
@@ -307,22 +313,51 @@ export function renderRecipesView(container, state, { onOpenRecipe, onClearFocus
       ? `<div class="card">Loading recipes...</div>`
       : recipes.length === 0
         ? `<div class="card" style="text-align:center;padding:2rem;color:var(--muted)">
+             <p style="margin:0 0 0.85rem">
+               ${
+                 tab === 'fridge'
+                   ? 'Insufficient ingredients for selection. Add products to your fridge or browse All Recipes!'
+                   : tab === 'planned'
+                     ? 'No planned recipes yet. Click "+ Plan" on any recipe card to add it to your cooking plan!'
+                     : 'No recipes found matching your criteria.'
+               }
+             </p>
              ${
-               tab === 'fridge'
-                 ? 'Insufficient ingredients for selection. Add products to your fridge or browse All Recipes!'
-                 : 'No recipes found matching your criteria.'
+               tab === 'fridge' || tab === 'planned'
+                 ? '<button type="button" class="btn btn-primary btn-sm" id="r-go-all">Browse All Recipes</button>'
+                 : tab === 'all'
+                   ? '<button type="button" class="btn btn-sm" id="r-empty-reset">Reset Filters</button>'
+                   : ''
              }
            </div>`
         : `<div class="grid">
             ${recipes
               .map(
-                (r) => `
+                (r) => {
+                  const tierBadgeClass =
+                    r.tier === 'Ready to cook'
+                      ? 'badge-fresh'
+                      : r.tier === 'Missing 1-2 ingredients'
+                        ? 'badge-warning'
+                        : '';
+                  const tierStyle =
+                    r.tier && !tierBadgeClass ? ' style="background:var(--surface-2)"' : '';
+                  const expiringLabel =
+                    r.expiring_matches?.length
+                      ? `Uses expiring: ${r.expiring_matches.join(', ')}`
+                      : 'Uses expiring item!';
+                  return `
               <article class="card" style="display:flex;flex-direction:column;gap:0.6rem">
                 <div style="display:flex;justify-content:space-between;align-items:start;gap:0.5rem">
                   <h3 style="margin:0;font-size:1.05rem">${escapeHtml(r.title)}</h3>
-                  <button type="button" class="btn btn-sm" data-fav="${r.id}" data-isfav="${r.is_favorite ? '1' : '0'}">
-                    ${r.is_favorite ? '★ Saved' : '☆ Save'}
-                  </button>
+                  <div style="display:flex;gap:0.3rem;flex-shrink:0">
+                    <button type="button" class="btn btn-sm ${r.is_planned ? 'btn-primary' : ''}" data-plan="${r.id}" data-isplanned="${r.is_planned ? '1' : '0'}">
+                      ${r.is_planned ? '✓ Planned' : '+ Plan'}
+                    </button>
+                    <button type="button" class="btn btn-sm" data-fav="${r.id}" data-isfav="${r.is_favorite ? '1' : '0'}">
+                      ${r.is_favorite ? '★ Saved' : '☆ Save'}
+                    </button>
+                  </div>
                 </div>
                 <div style="display:flex;gap:0.4rem;flex-wrap:wrap">
                   ${
@@ -330,7 +365,12 @@ export function renderRecipesView(container, state, { onOpenRecipe, onClearFocus
                       ? `<span class="badge ${r.match_percent === 100 ? 'badge-fresh' : 'badge-warning'}">${r.match_percent}% match</span>`
                       : ''
                   }
-                  ${r.uses_expiring_items ? `<span class="badge badge-expiring_soon">Uses expiring item!</span>` : ''}
+                  ${
+                    r.tier
+                      ? `<span class="badge ${tierBadgeClass}"${tierStyle}>${escapeHtml(r.tier)}</span>`
+                      : ''
+                  }
+                  ${r.uses_expiring_items ? `<span class="badge badge-expiring_soon">${escapeHtml(expiringLabel)}</span>` : ''}
                   <span class="badge badge-accent">${escapeHtml(r.cuisine)}</span>
                   <span class="badge" style="background:var(--surface-2)">${escapeHtml(r.category)} &middot; ${r.prep_time_minutes}m &middot; ${r.calories} kcal</span>
                 </div>
@@ -340,15 +380,96 @@ export function renderRecipesView(container, state, { onOpenRecipe, onClearFocus
                     ? `<div style="font-size:0.8rem;color:var(--amber)">Missing: ${escapeHtml(r.missing_ingredients.join(', '))}</div>`
                     : ''
                 }
-                <div style="display:flex;justify-content:space-between;align-items:center;margin-top:auto">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;flex-wrap:wrap;margin-top:auto">
                   <span style="font-size:0.85rem;color:var(--muted)">★ ${Number(r.average_rating).toFixed(1)} (${r.ratings_count})</span>
-                  <button type="button" class="btn btn-primary btn-sm" data-open="${r.id}">Open &amp; Cook</button>
+                  <div style="display:flex;gap:0.35rem;flex-wrap:wrap">
+                    ${
+                      tab === 'planned'
+                        ? `<button type="button" class="btn btn-success btn-sm" data-cook-recipe="${r.id}">Cook</button>
+                           <button type="button" class="btn btn-danger btn-sm" data-cancel-plan="${r.id}">Cancel</button>`
+                        : ''
+                    }
+                    <button type="button" class="btn btn-primary btn-sm" data-open="${r.id}">Open &amp; Cook</button>
+                  </div>
                 </div>
               </article>
-            `,
+            `;
+                },
               )
               .join('')}
           </div>`;
+
+    const goAllBtn = slot.querySelector('#r-go-all');
+    if (goAllBtn) {
+      goAllBtn.addEventListener('click', () => {
+        setTab('all');
+        draw();
+        void load();
+      });
+    }
+
+    const emptyResetBtn = slot.querySelector('#r-empty-reset');
+    if (emptyResetBtn) {
+      emptyResetBtn.addEventListener('click', () => {
+        search = '';
+        cuisine = '';
+        category = '';
+        difficulty = '';
+        maxPrep = '';
+        maxCal = '';
+        draw();
+        void load();
+      });
+    }
+
+    slot.querySelectorAll('[data-plan]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        const id = btn.getAttribute('data-plan');
+        const isPlanned = btn.getAttribute('data-isplanned') === '1';
+        if (isPlanned) {
+          await api.removePlannedRecipe(id);
+          showToast('Removed from planned recipes.');
+        } else {
+          await api.addPlannedRecipe(id);
+          showToast('Added to planned recipes!');
+        }
+        if (onWorkspaceChanged) await onWorkspaceChanged();
+        else await load();
+      }),
+    );
+
+    slot.querySelectorAll('[data-cancel-plan]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        const id = btn.getAttribute('data-cancel-plan');
+        await api.removePlannedRecipe(id);
+        showToast('Plan canceled (fridge items unchanged).');
+        if (onWorkspaceChanged) await onWorkspaceChanged();
+        else await load();
+      }),
+    );
+
+    slot.querySelectorAll('[data-cook-recipe]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        const id = btn.getAttribute('data-cook-recipe');
+        try {
+          const detail = await api.getRecipeDetail(id);
+          const expiredMatches = collectUniqueExpiredProducts(detail);
+          const runCook = async (useExpiredIds) => {
+            const res = await api.cookRecipe(id, { use_expired_product_ids: useExpiredIds });
+            showToast(res.message);
+            if (onWorkspaceChanged) await onWorkspaceChanged();
+            else await load();
+          };
+          if (expiredMatches.length > 0) {
+            openCookConfirmModal(detail, [], runCook);
+          } else {
+            await runCook([]);
+          }
+        } catch (err) {
+          showToast(err.message);
+        }
+      }),
+    );
 
     slot.querySelectorAll('[data-fav]').forEach((btn) =>
       btn.addEventListener('click', async () => {
@@ -378,6 +499,8 @@ export function renderRecipesView(container, state, { onOpenRecipe, onClearFocus
         recipes = await api.getRecommendations(
           state.focusIngredient ? { ingredient: state.focusIngredient } : {},
         );
+      } else if (tab === 'planned') {
+        recipes = await api.getPlannedRecipes();
       } else if (tab === 'favorites') {
         recipes = await api.getFavorites();
       } else if (tab === 'mine') {
@@ -417,10 +540,27 @@ export function renderRecipesView(container, state, { onOpenRecipe, onClearFocus
 
       <div class="tabs">
         <button type="button" class="tab-btn ${tab === 'fridge' ? 'active' : ''}" data-tab="fridge">From My Fridge</button>
+        <button type="button" class="tab-btn ${tab === 'planned' ? 'active' : ''}" data-tab="planned">Planned (${state.plannedRecipes?.length ?? 0})</button>
         <button type="button" class="tab-btn ${tab === 'all' ? 'active' : ''}" data-tab="all">All Recipes</button>
         <button type="button" class="tab-btn ${tab === 'favorites' ? 'active' : ''}" data-tab="favorites">Favorites</button>
         <button type="button" class="tab-btn ${tab === 'mine' ? 'active' : ''}" data-tab="mine">My Recipes</button>
       </div>
+
+      ${
+        tab === 'planned'
+          ? `<div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:1rem">
+               <div>
+                 <strong>Planned Recipes (${state.plannedRecipes?.length ?? 0})</strong>
+                 <div style="font-size:0.84rem;color:var(--muted)">
+                   Ingredients required across multiple planned recipes are summed automatically against your non-expired fridge stock.
+                 </div>
+               </div>
+               <button type="button" class="btn btn-primary" id="btn-planned-shop" ${(state.plannedRecipes?.length ?? 0) === 0 ? 'disabled' : ''}>
+                 Generate Shopping List for All Planned
+               </button>
+             </div>`
+          : ''
+      }
 
       ${
         tab === 'fridge' && state.focusIngredient
@@ -466,11 +606,24 @@ export function renderRecipesView(container, state, { onOpenRecipe, onClearFocus
     container.querySelector('#btn-new-recipe').addEventListener('click', openCreateModal);
     container.querySelectorAll('[data-tab]').forEach((b) =>
       b.addEventListener('click', () => {
-        tab = b.getAttribute('data-tab');
+        setTab(b.getAttribute('data-tab'));
         draw();
         void load();
       }),
     );
+
+    const plannedShopBtn = container.querySelector('#btn-planned-shop');
+    if (plannedShopBtn) {
+      plannedShopBtn.addEventListener('click', async () => {
+        try {
+          const res = await api.generateShoppingFromPlanned();
+          showToast(res.message);
+          if (onWorkspaceChanged) await onWorkspaceChanged();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    }
 
     const clearBtn = container.querySelector('#btn-clear-focus');
     if (clearBtn) {

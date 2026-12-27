@@ -1,4 +1,4 @@
-import { escapeHtml } from '../utils.js';
+import { escapeHtml } from '../utils.js?v=4';
 
 function levenshtein(a, b) {
   const m = a.length;

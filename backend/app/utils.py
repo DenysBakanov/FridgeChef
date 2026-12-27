@@ -28,6 +28,29 @@ def normalize_ingredient_name(name: str) -> str:
     return " ".join(tokens)
 
 
+def convert_to_base_unit(quantity: float, unit: str) -> tuple[float, str]:
+    unit_key = unit.strip().lower()
+    if unit_key == "kg":
+        return quantity * 1000.0, "g"
+    if unit_key == "g":
+        return quantity, "g"
+    if unit_key == "l":
+        return quantity * 1000.0, "ml"
+    if unit_key == "ml":
+        return quantity, "ml"
+    return quantity, unit_key
+
+
+def from_base_unit(quantity: float, base_unit: str, target_unit: str) -> float:
+    base_key = base_unit.strip().lower()
+    target_key = target_unit.strip().lower()
+    if base_key == "g" and target_key == "kg":
+        return quantity / 1000.0
+    if base_key == "ml" and target_key == "l":
+        return quantity / 1000.0
+    return quantity
+
+
 def compute_freshness(expiration_date: datetime, now: datetime | None = None) -> tuple[int, str]:
     ref = now or datetime.now(timezone.utc)
     if expiration_date.tzinfo is None:

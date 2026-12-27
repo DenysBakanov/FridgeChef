@@ -1,8 +1,8 @@
 from pathlib import Path
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from .routers import auth, catalog, favorites, notifications, products, profile, recipes, reviews, shopping_list
+from .routers import auth, catalog, favorites, notifications, planned_recipes, products, profile, recipes, reviews, shopping_list
 
 app = FastAPI(
     title="FridgeChef API (Project B)",
@@ -18,6 +18,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def disable_static_cache(request: Request, call_next):
+    response = await call_next(request)
+    if not request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+    return response
+
 app.include_router(auth.router)
 app.include_router(catalog.router)
 app.include_router(profile.router)
@@ -25,6 +35,7 @@ app.include_router(products.router)
 app.include_router(recipes.router)
 app.include_router(shopping_list.router)
 app.include_router(favorites.router)
+app.include_router(planned_recipes.router)
 app.include_router(reviews.router)
 app.include_router(notifications.router)
 

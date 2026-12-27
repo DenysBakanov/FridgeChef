@@ -1,16 +1,18 @@
-import { api, getToken, setToken } from './api.js';
-import { escapeHtml, initDialogSystem, renderAvatarHtml, showToast } from './utils.js';
-import { renderAuthView } from './views/auth.js';
-import { renderFridgeView } from './views/fridge.js';
-import { openRecipeDetailModal } from './views/recipeDetail.js';
-import { renderRecipesView } from './views/recipes.js';
-import { renderShoppingView } from './views/shopping.js';
-import { renderProfileView } from './views/profile.js';
+import { api, getToken, setToken } from './api.js?v=4';
+import { escapeHtml, getTheme, initDialogSystem, initTheme, renderAvatarHtml, showToast, toggleTheme } from './utils.js?v=4';
+import { renderAuthView } from './views/auth.js?v=4';
+import { renderFridgeView } from './views/fridge.js?v=4';
+import { openRecipeDetailModal } from './views/recipeDetail.js?v=4';
+import { renderRecipesView } from './views/recipes.js?v=4';
+import { renderShoppingView } from './views/shopping.js?v=4';
+import { renderProfileView } from './views/profile.js?v=4';
 
 const state = {
   user: null,
   page: 'fridge',
+  recipesTab: 'fridge',
   products: [],
+  plannedRecipes: [],
   shopping: [],
   notifications: [],
   catalog: { cuisines: [], categories: [], ingredients: [] },
@@ -21,13 +23,15 @@ const state = {
 const appRoot = document.getElementById('app');
 
 async function refreshWorkspace() {
-  const [products, shopping, notifications, catalog] = await Promise.all([
+  const [products, plannedRecipes, shopping, notifications, catalog] = await Promise.all([
     api.getProducts(),
+    api.getPlannedRecipes(),
     api.getShoppingList(),
     api.getNotifications(),
     api.getCatalog(),
   ]);
   state.products = products;
+  state.plannedRecipes = plannedRecipes;
   state.shopping = shopping;
   state.notifications = notifications;
   state.catalog = catalog;
@@ -47,6 +51,7 @@ function renderShell() {
   const displayName = state.user.profile?.display_name || state.user.email;
   const avatarUrl = state.user.profile?.avatar_url || '';
   const openShopCount = state.shopping.filter((i) => !i.is_checked).length;
+  const isDark = getTheme() === 'dark';
 
   appRoot.innerHTML = `
     <div class="shell">
@@ -74,7 +79,10 @@ function renderShell() {
             ${renderAvatarHtml(avatarUrl, displayName)}
             <strong>${escapeHtml(displayName)}</strong>
           </div>
-          <button type="button" class="btn btn-sm" id="btn-alerts">Alerts (${unread.length})</button>
+          <div style="display:flex;align-items:center;gap:0.5rem">
+            <button type="button" class="btn btn-sm" id="btn-theme" aria-label="Toggle color theme">${isDark ? '☀ Light' : '🌙 Dark'}</button>
+            <button type="button" class="btn btn-sm" id="btn-alerts">Alerts (${unread.length})</button>
+          </div>
         </header>
 
         <main class="main-content">
@@ -102,9 +110,16 @@ function renderShell() {
   appRoot.querySelector('#btn-logout').addEventListener('click', () => {
     setToken(null);
     state.user = null;
+    state.recipesTab = 'fridge';
     state.products = [];
+    state.plannedRecipes = [];
     state.shopping = [];
     state.notifications = [];
+    renderShell();
+  });
+
+  appRoot.querySelector('#btn-theme').addEventListener('click', () => {
+    toggleTheme();
     renderShell();
   });
 
@@ -181,12 +196,16 @@ function renderShell() {
   } else if (state.page === 'recipes') {
     renderRecipesView(viewSlot, state, {
       onOpenRecipe: (id) => {
-        void openRecipeDetailModal(id, state.user.id, { onShoppingChanged: refreshWorkspace });
+        void openRecipeDetailModal(id, state.user.id, {
+          onShoppingChanged: refreshWorkspace,
+          onWorkspaceChanged: refreshWorkspace,
+        });
       },
       onClearFocus: () => {
         state.focusIngredient = null;
         renderShell();
       },
+      onWorkspaceChanged: refreshWorkspace,
     });
   } else if (state.page === 'shopping') {
     renderShoppingView(viewSlot, state, { onRefresh: refreshWorkspace });
@@ -202,6 +221,7 @@ function renderShell() {
 }
 
 async function bootstrap() {
+  initTheme();
   initDialogSystem();
   if (!getToken()) {
     renderShell();

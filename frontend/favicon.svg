@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="16" fill="#C4552D"/>
+  <!-- Fridge body -->
+  <rect x="17" y="18" width="30" height="38" rx="6" fill="#FAF7F2"/>
+  <line x1="17" y1="34" x2="47" y2="34" stroke="#C4552D" stroke-width="2.6"/>
+  <!-- Fridge handles -->
+  <line x1="22" y1="24" x2="22" y2="30" stroke="#3A6B4C" stroke-width="2.8" stroke-linecap="round"/>
+  <line x1="22" y1="39" x2="22" y2="48" stroke="#3A6B4C" stroke-width="2.8" stroke-linecap="round"/>
+  <!-- Chef hat accent on top -->
+  <path d="M23 18c-2.5 0-4.2-1.8-4.2-4.1 0-2.1 1.5-3.8 3.5-4.1C23.5 7 27.4 5.5 32 5.5s8.5 1.5 9.7 4.3c2 .3 3.5 2 3.5 4.1 0 2.3-1.7 4.1-4.2 4.1H23z" fill="#FFFFFF"/>
+  <!-- Fresh leaf badge -->
+  <circle cx="44" cy="46" r="9" fill="#3A6B4C" stroke="#FAF7F2" stroke-width="2"/>
+  <path d="M40.5 46.2l2.4 2.3 4.6-4.7" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

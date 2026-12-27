@@ -1,3 +1,26 @@
+const THEME_KEY = 'fc_b_theme';
+
+export function getTheme() {
+  const saved = localStorage.getItem(THEME_KEY);
+  if (saved === 'dark' || saved === 'light') return saved;
+  return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+export function applyTheme(theme) {
+  const normalized = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = normalized;
+  localStorage.setItem(THEME_KEY, normalized);
+  return normalized;
+}
+
+export function initTheme() {
+  return applyTheme(getTheme());
+}
+
+export function toggleTheme() {
+  return applyTheme(getTheme() === 'dark' ? 'light' : 'dark');
+}
+
 export function escapeHtml(str) {
   return String(str ?? '')
     .replaceAll('&', '&amp;')
@@ -63,15 +86,15 @@ export function renderMacroDonutSvg(proteins, fats, carbs, calories) {
 
   return `
     <svg width="96" height="96" viewBox="0 0 96 96" aria-label="CPFC macro chart">
-      <circle cx="48" cy="48" r="36" fill="none" stroke="#efe9df" stroke-width="12"></circle>
+      <circle cx="48" cy="48" r="36" fill="none" stroke="var(--surface-2)" stroke-width="12"></circle>
       <circle cx="48" cy="48" r="36" fill="none" stroke="#3a6b4c" stroke-width="12"
         stroke-dasharray="${pLen} ${circ}" stroke-dashoffset="0" transform="rotate(-90 48 48)"></circle>
       <circle cx="48" cy="48" r="36" fill="none" stroke="#d97706" stroke-width="12"
         stroke-dasharray="${fLen} ${circ}" stroke-dashoffset="-${pLen}" transform="rotate(-90 48 48)"></circle>
       <circle cx="48" cy="48" r="36" fill="none" stroke="#c4552d" stroke-width="12"
         stroke-dasharray="${cLen} ${circ}" stroke-dashoffset="-${pLen + fLen}" transform="rotate(-90 48 48)"></circle>
-      <text x="48" y="46" text-anchor="middle" font-size="13" font-weight="800" fill="#222629">${Math.round(calories)}</text>
-      <text x="48" y="60" text-anchor="middle" font-size="10" fill="#656b70">kcal</text>
+      <text x="48" y="46" text-anchor="middle" font-size="13" font-weight="800" fill="var(--text)">${Math.round(calories)}</text>
+      <text x="48" y="60" text-anchor="middle" font-size="10" fill="var(--muted)">kcal</text>
     </svg>
   `;
 }

@@ -1,9 +1,76 @@
-import { api } from '../api.js';
-import { escapeHtml, formatTimer, renderMacroDonutSvg, showToast } from '../utils.js';
+import { api } from '../api.js?v=4';
+import { escapeHtml, formatTimer, renderMacroDonutSvg, showToast } from '../utils.js?v=4';
 
 let activeTimerInterval = null;
 
-export async function openRecipeDetailModal(recipeId, currentUserId, { onShoppingChanged }) {
+export function collectUniqueExpiredProducts(recipeDetail) {
+  const byId = new Map();
+  (recipeDetail?.ingredients || []).forEach((ing) => {
+    (ing.expired_products || []).forEach((ep) => {
+      if (!byId.has(ep.id)) {
+        byId.set(ep.id, { ...ep, ingredient_name: ing.name });
+      }
+    });
+  });
+  return Array.from(byId.values());
+}
+
+export function openCookConfirmModal(recipeDetail, initialSelectedIds, onConfirmed) {
+  const dlg = document.getElementById('cook-confirm-dialog');
+  const body = document.getElementById('cook-confirm-body');
+  const expiredItems = collectUniqueExpiredProducts(recipeDetail);
+  const selected = new Set(initialSelectedIds || []);
+
+  body.innerHTML = `
+    <div style="display:grid;gap:0.9rem">
+      <div class="banner" style="margin:0">
+        <span>
+          <strong>Expired ingredient(s) detected for "${escapeHtml(recipeDetail.title)}".</strong>
+          Choose whether to use each expired product or skip it when cooking.
+        </span>
+      </div>
+      <div style="display:grid;gap:0.5rem">
+        ${expiredItems
+          .map(
+            (ep) => `
+          <label style="display:flex;align-items:center;gap:0.65rem;padding:0.6rem 0.75rem;border:1px solid var(--border);border-radius:10px;background:var(--surface-2);cursor:pointer">
+            <input type="checkbox" class="cc-exp-chk" value="${escapeHtml(ep.id)}" ${selected.has(ep.id) ? 'checked' : ''} />
+            <span style="flex:1">
+              <strong>${escapeHtml(ep.name)}</strong> &middot; ${ep.quantity} ${escapeHtml(ep.unit)}
+              <div style="font-size:0.8rem;color:var(--crimson)">Expired ${ep.days_expired} day(s) ago (${escapeHtml(String(ep.expiration_date).slice(0, 10))})</div>
+            </span>
+            <span class="badge badge-expired">Use expired?</span>
+          </label>
+        `,
+          )
+          .join('')}
+      </div>
+      <p style="margin:0;font-size:0.85rem;color:var(--muted)">
+        Unchecked expired products will NOT be deducted from your fridge. Checked items will be deducted first.
+      </p>
+      <div style="display:flex;justify-content:flex-end;gap:0.5rem;flex-wrap:wrap">
+        <button type="button" class="btn" id="cc-cancel">Cancel</button>
+        <button type="button" class="btn" id="cc-skip-all">Cook (Skip All Expired)</button>
+        <button type="button" class="btn btn-success" id="cc-confirm">Cook with Selected</button>
+      </div>
+    </div>
+  `;
+
+  body.querySelector('#cc-cancel').addEventListener('click', () => dlg.close());
+  body.querySelector('#cc-skip-all').addEventListener('click', async () => {
+    dlg.close();
+    await onConfirmed([]);
+  });
+  body.querySelector('#cc-confirm').addEventListener('click', async () => {
+    const ids = Array.from(body.querySelectorAll('.cc-exp-chk:checked')).map((el) => el.value);
+    dlg.close();
+    await onConfirmed(ids);
+  });
+
+  dlg.showModal();
+}
+
+export async function openRecipeDetailModal(recipeId, currentUserId, { onShoppingChanged, onWorkspaceChanged } = {}) {
   const dlg = document.getElementById('recipe-detail-dialog');
   const titleEl = document.getElementById('recipe-detail-title');
   const bodyEl = document.getElementById('recipe-detail-body');
@@ -16,10 +83,17 @@ export async function openRecipeDetailModal(recipeId, currentUserId, { onShoppin
   let selectedRating = 0;
   const doneSteps = {};
   const timers = {};
+  const selectedExpiredIds = new Set();
+
+  const notifyWorkspace = async () => {
+    if (onWorkspaceChanged) await onWorkspaceChanged();
+    else if (onShoppingChanged) await onShoppingChanged();
+  };
 
   const render = async () => {
     const r = await api.getRecipeDetail(recipeId);
     titleEl.textContent = r.title;
+    const expiredMatches = collectUniqueExpiredProducts(r);
 
     r.steps.forEach((s) => {
       if (s.timer_seconds && s.timer_seconds > 0 && !(s.step_number in timers)) {
@@ -36,6 +110,8 @@ export async function openRecipeDetailModal(recipeId, currentUserId, { onShoppin
             <span class="badge" style="background:var(--surface-2)">${r.prep_time_minutes} min &middot; ${escapeHtml(r.difficulty)} &middot; ${r.servings} servings</span>
             <span class="badge badge-warning">★ ${Number(r.average_rating).toFixed(1)} (${r.ratings_count})</span>
             <button type="button" class="btn btn-sm" id="rd-fav">${r.is_favorite ? '★ Favorited' : '☆ Add to Favorites'}</button>
+            <button type="button" class="btn btn-sm ${r.is_planned ? 'btn-primary' : ''}" id="rd-plan">${r.is_planned ? '✓ Planned' : '+ Plan Recipe'}</button>
+            ${r.is_planned ? `<button type="button" class="btn btn-sm btn-danger" id="rd-cancel-plan">Cancel Plan</button>` : ''}
           </div>
 
           <div class="card cpfc-wrap">
@@ -59,6 +135,11 @@ export async function openRecipeDetailModal(recipeId, currentUserId, { onShoppin
                 <li>
                   <span>${escapeHtml(ing.name)} &mdash; ${ing.quantity} ${escapeHtml(ing.unit)}${ing.is_optional ? ' (optional)' : ''}</span>
                   ${ing.in_fridge ? `<span class="badge badge-fresh">In Fridge</span>` : `<span class="badge badge-warning">Missing</span>`}
+                  ${
+                    ing.expired_in_fridge && ing.expired_products?.length
+                      ? `<span class="badge badge-expired">Expired in Fridge (${ing.expired_products[0].days_expired}d ago)</span>`
+                      : ''
+                  }
                 </li>
               `,
                 )
@@ -67,7 +148,31 @@ export async function openRecipeDetailModal(recipeId, currentUserId, { onShoppin
           </div>
 
           <div class="card">
-            <h3 style="margin-top:0">Step-by-Step Cooking Mode</h3>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.75rem">
+              <h3 style="margin:0">Step-by-Step Cooking Mode</h3>
+              <div style="display:flex;gap:0.45rem;flex-wrap:wrap">
+                <button type="button" class="btn btn-success btn-sm" id="rd-cook">Cook Recipe</button>
+                ${r.is_planned ? `<button type="button" class="btn btn-danger btn-sm" id="rd-cook-cancel">Cancel Plan</button>` : ''}
+              </div>
+            </div>
+            ${
+              expiredMatches.length > 0
+                ? `<div class="banner" style="flex-direction:column;align-items:stretch;gap:0.45rem;margin-bottom:0.85rem">
+                     <strong>Expired product(s) found in your fridge for this recipe:</strong>
+                     <div style="font-size:0.84rem">Select any expired item you explicitly confirm to use when cooking (unchecked items will be skipped):</div>
+                     ${expiredMatches
+                       .map(
+                         (ep) => `
+                       <label style="display:flex;align-items:center;gap:0.5rem;cursor:pointer;font-size:0.88rem">
+                         <input type="checkbox" class="rd-exp-chk" value="${escapeHtml(ep.id)}" ${selectedExpiredIds.has(ep.id) ? 'checked' : ''} />
+                         <span>Use expired <strong>${escapeHtml(ep.name)}</strong> (${ep.quantity} ${escapeHtml(ep.unit)}, expired ${ep.days_expired}d ago)</span>
+                       </label>
+                     `,
+                       )
+                       .join('')}
+                   </div>`
+                : ''
+            }
             <div style="display:grid;gap:0.6rem">
               ${r.steps
                 .map((s) => {
@@ -153,6 +258,55 @@ export async function openRecipeDetailModal(recipeId, currentUserId, { onShoppin
           showToast('Added to favorites!');
         }
         await render();
+      });
+
+      bodyEl.querySelector('#rd-plan').addEventListener('click', async () => {
+        if (r.is_planned) {
+          await api.removePlannedRecipe(r.id);
+          showToast('Removed from planned recipes.');
+        } else {
+          await api.addPlannedRecipe(r.id);
+          showToast('Added to planned recipes!');
+        }
+        await notifyWorkspace();
+        await render();
+      });
+
+      const handleCancelPlan = async () => {
+        await api.removePlannedRecipe(r.id);
+        showToast('Plan canceled (fridge items unchanged).');
+        await notifyWorkspace();
+        await render();
+      };
+      const cancelTopBtn = bodyEl.querySelector('#rd-cancel-plan');
+      if (cancelTopBtn) cancelTopBtn.addEventListener('click', handleCancelPlan);
+      const cancelCookBtn = bodyEl.querySelector('#rd-cook-cancel');
+      if (cancelCookBtn) cancelCookBtn.addEventListener('click', handleCancelPlan);
+
+      bodyEl.querySelectorAll('.rd-exp-chk').forEach((chk) =>
+        chk.addEventListener('change', () => {
+          if (chk.checked) selectedExpiredIds.add(chk.value);
+          else selectedExpiredIds.delete(chk.value);
+        }),
+      );
+
+      const executeCook = async (useExpiredIds) => {
+        try {
+          const res = await api.cookRecipe(r.id, { use_expired_product_ids: useExpiredIds });
+          showToast(res.message);
+          dlg.close();
+          await notifyWorkspace();
+        } catch (err) {
+          showToast(err.message);
+        }
+      };
+
+      bodyEl.querySelector('#rd-cook').addEventListener('click', async () => {
+        if (expiredMatches.length > 0) {
+          openCookConfirmModal(r, Array.from(selectedExpiredIds), executeCook);
+        } else {
+          await executeCook([]);
+        }
       });
 
       bodyEl.querySelector('#rd-gen-shop').addEventListener('click', async () => {

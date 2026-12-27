@@ -50,6 +50,7 @@ export const api = {
   createProduct: (body) => req('/products', { method: 'POST', body: JSON.stringify(body) }),
   updateProduct: (id, body) => req(`/products/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteProduct: (id) => req(`/products/${id}`, { method: 'DELETE' }),
+  deleteExpiredProducts: () => req('/products/expired', { method: 'DELETE' }),
 
   getRecommendations: (params = {}) => {
     const q = new URLSearchParams();
@@ -67,6 +68,11 @@ export const api = {
   getRecipeDetail: (id) => req(`/recipes/${id}`),
   createRecipe: (body) => req('/recipes', { method: 'POST', body: JSON.stringify(body) }),
   deleteRecipe: (id) => req(`/recipes/${id}`, { method: 'DELETE' }),
+  cookRecipe: (id, body = {}) => req(`/recipes/${id}/cook`, { method: 'POST', body: JSON.stringify(body) }),
+
+  getPlannedRecipes: () => req('/planned-recipes'),
+  addPlannedRecipe: (id) => req(`/planned-recipes/${id}`, { method: 'POST' }),
+  removePlannedRecipe: (id) => req(`/planned-recipes/${id}`, { method: 'DELETE' }),
 
   getFavorites: () => req('/favorites'),
   addFavorite: (id) => req(`/favorites/${id}`, { method: 'POST' }),
@@ -80,9 +86,13 @@ export const api = {
   updateShoppingItem: (id, body) => req(`/shopping-list/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteShoppingItem: (id) => req(`/shopping-list/${id}`, { method: 'DELETE' }),
   clearCheckedShopping: () => req('/shopping-list/checked', { method: 'DELETE' }),
+  setAllShoppingChecked: (is_checked) =>
+    req('/shopping-list/check-all', { method: 'PATCH', body: JSON.stringify({ is_checked }) }),
   moveCheckedToFridge: (body = {}) =>
     req('/shopping-list/move-checked-to-fridge', { method: 'POST', body: JSON.stringify(body) }),
   generateShoppingFromRecipe: (recipeId) => req(`/shopping-list/from-recipe/${recipeId}`, { method: 'POST' }),
+  generateShoppingFromPlanned: (body = {}) =>
+    req('/shopping-list/from-planned', { method: 'POST', body: JSON.stringify(body) }),
   shareShoppingList: (includeChecked = false) => req(`/shopping-list/share?include_checked=${includeChecked}`),
 
   getNotifications: () => req('/notifications'),

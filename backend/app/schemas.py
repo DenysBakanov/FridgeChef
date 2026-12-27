@@ -131,6 +131,15 @@ class RecipeUpdate(BaseModel):
     steps: list[RecipeStepIn] | None = Field(default=None, min_length=1)
 
 
+class ExpiredProductMatchOut(BaseModel):
+    id: str
+    name: str
+    quantity: float
+    unit: str
+    expiration_date: datetime
+    days_expired: int
+
+
 class RecipeIngredientOut(BaseModel):
     id: str
     name: str
@@ -140,6 +149,31 @@ class RecipeIngredientOut(BaseModel):
     is_optional: bool
     in_fridge: bool = False
     available_quantity: float | None = None
+    expired_in_fridge: bool = False
+    expired_products: list[ExpiredProductMatchOut] = Field(default_factory=list)
+
+
+class CookRecipeRequest(BaseModel):
+    use_expired_product_ids: list[str] = Field(default_factory=list)
+
+
+class CookDeductedItemOut(BaseModel):
+    product_name: str
+    deducted_quantity: float
+    unit: str
+    remaining_quantity: float
+    deleted: bool
+    was_expired: bool
+
+
+class CookRecipeOut(BaseModel):
+    recipe_id: str
+    recipe_title: str
+    removed_from_planned: bool
+    deducted_items: list[CookDeductedItemOut]
+    skipped_expired: list[str]
+    missing_or_insufficient: list[str]
+    message: str
 
 
 class RecipeStepOut(BaseModel):
@@ -185,6 +219,7 @@ class RecipeSummaryOut(BaseModel):
     average_rating: float
     ratings_count: int
     is_favorite: bool = False
+    is_planned: bool = False
 
 
 class RecipeRecommendationOut(RecipeSummaryOut):
@@ -216,6 +251,14 @@ class ShoppingItemUpdate(BaseModel):
     unit: str | None = Field(default=None, min_length=1, max_length=40)
     category: str | None = Field(default=None, max_length=80)
     is_checked: bool | None = None
+
+
+class ShoppingCheckAllRequest(BaseModel):
+    is_checked: bool
+
+
+class GenerateFromPlannedRequest(BaseModel):
+    recipe_ids: list[str] | None = None
 
 
 class ShoppingItemOut(BaseModel):

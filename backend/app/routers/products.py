@@ -37,7 +37,11 @@ def list_products(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    stmt = select(Product).where(Product.user_id == current_user.id).order_by(Product.expiration_date.asc())
+    stmt = (
+        select(Product)
+        .where(Product.user_id == current_user.id)
+        .order_by(Product.expiration_date.asc(), Product.name.asc())
+    )
     if category:
         stmt = stmt.where(Product.category.ilike(category.strip()))
     if search:
@@ -47,6 +51,29 @@ def list_products(
     if freshness:
         items = [item for item in items if item.freshness_status == freshness.strip().lower()]
     return items
+
+
+@router.delete("/expired", status_code=status.HTTP_200_OK)
+def delete_expired_products(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    products = db.scalars(select(Product).where(Product.user_id == current_user.id)).all()
+    expired_products = [p for p in products if compute_freshness(p.expiration_date)[1] == "expired"]
+    expired_ids = [p.id for p in expired_products]
+    for prod in expired_products:
+        db.delete(prod)
+    if expired_ids:
+        db.commit()
+    return {
+        "deleted_count": len(expired_ids),
+        "deleted_ids": expired_ids,
+        "message": (
+            f"Deleted {len(expired_ids)} expired product(s)."
+            if expired_ids
+            else "No expired products to delete."
+        ),
+    }
 
 
 @router.get("/{product_id}", response_model=ProductOut)
